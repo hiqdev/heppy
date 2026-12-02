@@ -21,6 +21,13 @@ from heppy.SignalHandler import SignalHandler
 QUIT_MESSAGE = 'Daemon is quitting...'
 EXIT_PLANNED = 0
 EXIT_SESSION_REJECTED = 1
+# A command is not sent this close to its caller's deadline: the reply would
+# come after the caller gave up. Also covers clock skew between the hosts.
+DEADLINE_MARGIN_SECONDS = 1.0
+
+
+class RequestExpired(Exception):
+    """The caller stopped waiting before the command was sent, so it is not."""
 
 
 class Daemon:
@@ -240,7 +247,12 @@ class Daemon:
         self.connect()
         self.login(dict(self.login_args))
 
-    def request(self, query) -> str:
+    def request(self, query, deadline=None) -> str:
+        # A command whose caller has stopped waiting (deadline, unix time) is
+        # not sent: e.g. one that waited in the queue behind a registry that
+        # did not answer. Otherwise the registry could change data after the
+        # caller reported the command failed. Login and logout have none.
+        #
         # EPP drops a broken connection (timeout/SSL error, no reply) and the
         # next request reconnects and logs in, also after a reconnect that
         # failed and left no client. A lost connection (ConnectionError) is
@@ -248,15 +260,30 @@ class Daemon:
         # that just reads: any other may already have been executed by the
         # registry, so it is reported, not sent again. A timeout is never
         # retried: the registry may still be working on the command.
+        self.ensure_in_time(deadline)
         self.ensure_connected()
         try:
-            return self.send(query)
+            return self.send_in_time(query, deadline)
         except ConnectionError as e:
             if not is_read_only(query):
                 raise
             pprint('RETRY after lost connection (%s)' % e)
             self.reconnect()
-            return self.send(query)
+            return self.send_in_time(query, deadline)
+
+    def send_in_time(self, query, deadline) -> str:
+        # A reconnect and login may have used up the time left.
+        self.ensure_in_time(deadline)
+        return self.send(query)
+
+    @staticmethod
+    def ensure_in_time(deadline):
+        if deadline is None:
+            return
+        if time.time() >= deadline - DEADLINE_MARGIN_SECONDS:
+            message = 'request expired before it was sent: its caller has stopped waiting for the reply'
+            pprint('EXPIRED: %s' % message)
+            raise RequestExpired(message)
 
     def ensure_connected(self):
         if not self.is_connected():
@@ -273,4 +300,6 @@ class Daemon:
         return reply if isinstance(reply, str) else reply.decode('utf-8')
 
     def smart_request(self, query):
-        return SmartRequest(query).perform(self.request, self.relogin)
+        request = SmartRequest(query)
+        deadline = request.get_deadline()
+        return request.perform(lambda xml: self.request(xml, deadline), self.relogin)
