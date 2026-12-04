@@ -3,7 +3,7 @@
 import json
 import unittest
 from heppy.Request import Request
-from heppy.SmartRequest import SmartRequest, ERROR_KIND_KEY, CONNECTION_ERROR
+from heppy.SmartRequest import SmartRequest, ERROR_KIND_KEY, CONNECTION_ERROR, DEADLINE_KEY
 
 class TestSmartRequest(unittest.TestCase):
     def test_get_xml_from_xml(self):
@@ -86,6 +86,29 @@ class TestSmartRequest(unittest.TestCase):
     def test_does_not_log_other_replies(self):
         with self.assertNoLogs(level='WARNING'):
             SmartRequest(self.HELLO_DATA).perform(self.make_response, self.relogin)
+
+    def test_deadline_from_dict(self):
+        request = SmartRequest(dict(self.HELLO_DATA, **{DEADLINE_KEY: 1764072000.5}))
+        self.assertEqual(1764072000.5, request.get_deadline())
+
+    def test_deadline_from_json(self):
+        request = SmartRequest(json.dumps(dict(self.HELLO_DATA, **{DEADLINE_KEY: 1764072000.5})))
+        self.assertEqual(1764072000.5, request.get_deadline())
+
+    def test_no_deadline_when_not_given(self):
+        self.assertIsNone(SmartRequest(self.HELLO_DATA).get_deadline())
+        self.assertIsNone(SmartRequest(json.dumps(self.HELLO_DATA)).get_deadline())
+
+    def test_no_deadline_in_xml(self):
+        self.assertIsNone(SmartRequest(self.HELLO).get_deadline())
+
+    def test_bad_deadline_is_ignored(self):
+        self.assertIsNone(SmartRequest(dict(self.HELLO_DATA, **{DEADLINE_KEY: 'soon'})).get_deadline())
+        self.assertIsNone(SmartRequest('{not json').get_deadline())
+
+    def test_deadline_is_not_rendered(self):
+        request = SmartRequest(dict(self.HELLO_DATA, **{DEADLINE_KEY: 1764072000.5}))
+        self.assertEqual(self.HELLO, request.get_query())
 
     AUTHORIZATION_ERROR = '''<?xml version="1.0" encoding="UTF-8"?>
 <epp xmlns="urn:ietf:params:xml:ns:epp-1.0">

@@ -8,6 +8,8 @@ from heppy.Response import Response
 
 ERROR_KIND_KEY = '_error_kind'
 CONNECTION_ERROR = 'connection'
+# When the caller stops waiting for the reply, as a unix time. Optional.
+DEADLINE_KEY = '_deadline'
 
 
 class SmartRequest():
@@ -54,6 +56,18 @@ class SmartRequest():
             return Type.JSON
         self.query = self.input
         return Type.XML
+
+    def get_deadline(self):
+        """When the caller stops waiting for the reply (unix time), or None
+        if it did not say. Only a JSON or dict request can carry one."""
+        if self.is_xml():
+            return None
+        try:
+            data = json.loads(self.input) if self.is_json() else self.input
+            deadline = data.get(DEADLINE_KEY)
+            return None if deadline is None else float(deadline)
+        except (AttributeError, TypeError, ValueError):
+            return None
 
     def query_from_dict(self, data):
         return str(Request.build(data))
